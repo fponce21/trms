@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -24,6 +25,7 @@ import com.francisco.trms.services.UserDetailsServiceImpl;
 
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity // without this, @PreAuthorize on controllers is silently ignored
 public class SecurityConfig {
     private static final Logger logger = LoggerFactory.getLogger(SecurityConfig.class);
     
@@ -66,7 +68,8 @@ public class SecurityConfig {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(Arrays.asList("http://localhost:4200")); // Allow frontend origin
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "OPTIONS")); // Allow necessary methods
-        configuration.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type")); // Allow headers used in requests
+        // X-Requested-With makes Spring Security answer 401 without the browser's Basic-auth popup.
+        configuration.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "X-Requested-With"));
         configuration.setAllowCredentials(true); // Allow sending credentials (e.g., Basic Auth)
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
