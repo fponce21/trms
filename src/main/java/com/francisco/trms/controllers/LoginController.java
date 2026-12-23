@@ -18,7 +18,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.francisco.trms.models.Users;
+import com.francisco.trms.dtos.RegisterRequest;
+import com.francisco.trms.dtos.UserResponse;
 import com.francisco.trms.services.UserService;
 
 import jakarta.validation.Valid;
@@ -42,17 +43,17 @@ public class LoginController {
     }
 
     @PostMapping("/register")
-    public ResponseEntity<?> register(@Valid @RequestBody Users user) {
-        logger.info("Registering user: {}", user.getUsername());
+    public ResponseEntity<?> register(@Valid @RequestBody RegisterRequest request) {
+        logger.info("Registering user: {}", request.username());
         try {
-            Users savedUser = userService.createUser(user);
-            logger.debug("User registered: {}", savedUser.getUsername());
+            UserResponse savedUser = userService.createUser(request);
+            logger.debug("User registered: {}", savedUser.username());
             return ResponseEntity.status(HttpStatus.CREATED).body(savedUser);
         } catch (DataIntegrityViolationException e) {
-            logger.error("Failed to register user: {} (Duplicate username or email)", user.getUsername(), e);
+            logger.error("Failed to register user: {} (Duplicate username or email)", request.username(), e);
             return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", "Username or email already exists"));
         } catch (Exception e) {
-            logger.error("Failed to register user: {}", user.getUsername(), e);
+            logger.error("Failed to register user: {}", request.username(), e);
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("error", "Registration failed: " + e.getMessage()));
         }
     }

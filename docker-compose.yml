@@ -1,0 +1,28 @@
+services:
+  postgres:
+    image: postgres:18
+    container_name: trms-postgres
+    environment:
+      POSTGRES_DB: trms
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "5432:5432"
+    volumes:
+      - trms-data:/var/lib/postgresql
+      - ./src/main/resources/db/migration/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d trms"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Local fake AWS (Moto server). Only used on your laptop; real AWS in prod.
+  aws:
+    image: motoserver/moto:5.2.7
+    container_name: trms-aws
+    ports:
+      - "4566:5000"
+
+volumes:
+  trms-data:

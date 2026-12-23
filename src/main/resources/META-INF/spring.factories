@@ -1,0 +1,2 @@
+# Runs our Secrets Manager loader after settings are read, before beans (like the DataSource) are created.
+org.springframework.boot.EnvironmentPostProcessor=com.francisco.trms.config.SecretsManagerEnvironmentPostProcessor
