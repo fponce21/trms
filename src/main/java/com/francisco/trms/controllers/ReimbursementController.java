@@ -1,5 +1,6 @@
 package com.francisco.trms.controllers;
 
+import com.francisco.trms.dtos.CreateReimbursementRequest;
 import com.francisco.trms.dtos.ReimbursementRequestDTO;
 import com.francisco.trms.services.ReimbursementService;
 import org.slf4j.Logger;
@@ -11,6 +12,7 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import jakarta.validation.Valid;
+import java.security.Principal;
 import java.util.List;
 import java.util.Map;
 
@@ -29,18 +31,21 @@ public class ReimbursementController {
     @PostMapping
     @PreAuthorize("hasRole('EMPLOYEE')")
     public ResponseEntity<?> createReimbursementRequest(
-            @Valid @RequestBody ReimbursementRequestDTO requestDTO) {
-        logger.info("Creating reimbursement request for userId: {}", requestDTO.getUserId());
+            @Valid @RequestBody CreateReimbursementRequest input,
+            Principal principal) {
+        // Who is asking comes from the login (the principal), never from the request body.
+        String username = principal.getName();
+        logger.info("Creating reimbursement request for user: {}", username);
         try {
-            ReimbursementRequestDTO savedRequest = reimbursementService.createRequest(requestDTO);
+            ReimbursementRequestDTO savedRequest = reimbursementService.createRequest(input, username);
             logger.debug("Request created: {}", savedRequest.getId());
             return ResponseEntity.status(HttpStatus.CREATED).body(savedRequest);
         } catch (IllegalArgumentException e) {
-            logger.error("Failed to create request for userId: {}", requestDTO.getUserId(), e);
+            logger.error("Failed to create request for user: {}", username, e);
             return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(Map.of("error", e.getMessage()));
         } catch (Exception e) {
-            logger.error("Failed to create request for userId: {}", requestDTO.getUserId(), e);
+            logger.error("Failed to create request for user: {}", username, e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(Map.of("error", "Server error: " + e.getMessage()));
         }

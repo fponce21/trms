@@ -1,5 +1,6 @@
 package com.francisco.trms.services;
 
+import com.francisco.trms.dtos.CreateReimbursementRequest;
 import com.francisco.trms.dtos.ReimbursementRequestDTO;
 import com.francisco.trms.models.ReimbursementRequest;
 import com.francisco.trms.models.Users;
@@ -7,6 +8,7 @@ import com.francisco.trms.repositories.ReimbursementRepository;
 import com.francisco.trms.repositories.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
@@ -33,43 +35,37 @@ class ReimbursementServiceTest {
     }
 
     @Test
-    void createRequest_success() {
-        ReimbursementRequestDTO dto = new ReimbursementRequestDTO();
-        dto.setUserId(1L);
-        dto.setAmount(1000.0);
-        dto.setDescription("Course");
-        dto.setStatus("PENDING");
+    void createRequest_usesLoggedInUserAndForcesPending() {
+        Users alice = new Users();
+        alice.setId(7L);
+        alice.setUsername("alice");
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(alice));
+        // Return whatever was saved, with an id, like the database would.
+        when(reimbursementRepository.save(any(ReimbursementRequest.class))).thenAnswer(inv -> {
+            ReimbursementRequest r = inv.getArgument(0);
+            r.setId(1L);
+            return r;
+        });
 
-        Users user = new Users();
-        user.setId(1L);
+        ReimbursementRequestDTO result = reimbursementService.createRequest(
+                new CreateReimbursementRequest(1000.0, "Course"), "alice");
 
-        ReimbursementRequest savedRequest = new ReimbursementRequest();
-        savedRequest.setId(1L);
-        savedRequest.setUser(user);
-        savedRequest.setAmount(1000.0);
-        savedRequest.setDescription("Course");
-        savedRequest.setStatus("PENDING");
+        ArgumentCaptor<ReimbursementRequest> saved = ArgumentCaptor.forClass(ReimbursementRequest.class);
+        verify(reimbursementRepository).save(saved.capture());
+        assertSame(alice, saved.getValue().getUser());
+        assertEquals("PENDING", saved.getValue().getStatus());
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
-        when(reimbursementRepository.save(any(ReimbursementRequest.class))).thenReturn(savedRequest);
-
-        ReimbursementRequestDTO result = reimbursementService.createRequest(dto);
-
-        assertNotNull(result);
         assertEquals(1L, result.getId());
-        verify(userRepository).findById(1L);
-        verify(reimbursementRepository).save(any(ReimbursementRequest.class));
+        assertEquals(7L, result.getUserId());
+        assertEquals("PENDING", result.getStatus());
     }
 
     @Test
     void createRequest_userNotFound_throwsException() {
-        ReimbursementRequestDTO dto = new ReimbursementRequestDTO();
-        dto.setUserId(1L);
+        when(userRepository.findByUsername("ghost")).thenReturn(Optional.empty());
 
-        when(userRepository.findById(1L)).thenReturn(Optional.empty());
-
-        assertThrows(IllegalArgumentException.class, () -> reimbursementService.createRequest(dto));
-        verify(userRepository).findById(1L);
+        assertThrows(IllegalArgumentException.class, () -> reimbursementService.createRequest(
+                new CreateReimbursementRequest(10.0, "Book"), "ghost"));
         verify(reimbursementRepository, never()).save(any());
     }
 }
