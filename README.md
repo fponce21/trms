@@ -3,7 +3,7 @@
 Tuition Reimbursement Management System: a REST API where employees submit reimbursement
 requests for courses and certifications, and managers review them.
 
-Front end: [trms-front](https://github.com/fponce21/trms-front) (Angular).
+Front end: [trms-front](https://github.com/fponce21/trms-front) (React).
 
 ## Stack
 
@@ -11,18 +11,21 @@ Front end: [trms-front](https://github.com/fponce21/trms-front) (Angular).
 |---|---|
 | Language | Java 25 (LTS) |
 | Framework | Spring Boot 4.2 (Web MVC, Data JPA, Security, Validation) |
-| Database | PostgreSQL 18 |
+| Database | PostgreSQL 18, schema managed by Flyway |
 | Secrets | AWS Secrets Manager (AWS SDK for Java v2) |
 | Local dev | Docker Compose: Postgres + [Moto](https://github.com/getmoto/moto) as a local AWS emulator |
-| Tests | JUnit 5, Mockito, MockMvc |
+| Tests | JUnit 5, Mockito, MockMvc, `@DataJpaTest` against the real Postgres |
 
 ## How it is put together
 
 ```
-client ──HTTP Basic──> Spring Security ──> Controller ──> Service ──> JPA ──> PostgreSQL
-                                              │
-                                       request/response DTOs
+client ──HTTP Basic──> Spring Security ──> Controller ──> Service ──> Repository ──> PostgreSQL
+                            │                  │            │
+                     @PreAuthorize roles   DTOs (records)  visibility rule + paging
+                                               │
+                           GlobalExceptionHandler: every error as Problem Details
 startup:  SecretsManagerEnvironmentPostProcessor ──> AWS Secrets Manager (trms/db)
+          Flyway ──> runs new db/migration/V*.sql files, then Hibernate validates the entities
 ```
 
 - **No credentials in the repo.** At startup, before any bean is created, an
@@ -38,6 +41,18 @@ startup:  SecretsManagerEnvironmentPostProcessor ──> AWS Secrets Manager (tr
   - The response is a `UserResponse` DTO with no password field, so the hash can't leak.
   - A reimbursement request takes only `amount` and `description`. The owner comes from
     the authenticated principal and the status always starts as `PENDING`.
+- **Who sees what is decided in the query.** Employees get only their own requests,
+  managers get everyone's. Pages are sorted newest first on the server, and `size` is
+  capped at 100 so no client can ask for the whole table.
+- **Money is exact.** `BigDecimal` in Java, `NUMERIC(12,2)` in Postgres. Never `double`,
+  where `0.1 + 0.2 != 0.3`.
+- **The database protects itself.** CHECK constraints allow only known statuses and roles,
+  even if a bug or a manual SQL update tries otherwise.
+- **No N+1 queries.** The repository loads each request's user in the same SQL with
+  `@EntityGraph`. A repository test checks that one page is at most 2 statements.
+- **One error format, nothing leaked.** Every error is RFC 9457 Problem Details
+  (`application/problem+json`). Exception messages are logged, never sent. A 500 returns
+  an `errorId` that matches the log line.
 
 ## Run it locally
 
@@ -65,8 +80,17 @@ $env:TRMS_SECRETS_ENDPOINT="http://localhost:4566"; $env:AWS_REGION="us-west-2";
 docker compose stop
 ```
 
-The database schema is created from `src/main/resources/db/migration/schema.sql` the
-first time the Postgres volume is created.
+The schema comes from Flyway migrations in `src/main/resources/db/migration/`. On startup
+Flyway runs any `V<n>__*.sql` file it hasn't run yet and records it in
+`flyway_schema_history`. Never edit a migration that has run: add a new one. A database
+created before Flyway is baselined at V1 automatically.
+
+Self-registration only creates employees. To try the manager view locally, promote a
+user in the database (what an admin would do):
+
+```powershell
+docker compose exec postgres psql -U postgres -d trms -c "update users set role='MANAGER' where username='<name>'"
+```
 
 ### Configuration
 
@@ -82,22 +106,38 @@ first time the Postgres volume is created.
 
 All endpoints except `/login/register` use HTTP Basic authentication.
 
-| Method | Path | Body | Returns |
-|---|---|---|---|
-| `POST` | `/login/register` | `{"username","password","email"}` | `201` `{"id","username","email","role"}` |
-| `GET` | `/login` | | `200` `Logged in as: <username>` |
-| `POST` | `/reimbursements` | `{"amount","description"}` | `201` `{"id","userId","amount","description","status":"PENDING"}` |
-| `GET` | `/reimbursements` | | `200` list of requests |
+| Method | Path | Who | Body / params | Returns |
+|---|---|---|---|---|
+| `POST` | `/login/register` | anyone | `{"username","password","email"}` | `201` user |
+| `GET` | `/login` | logged in | | `200` user: `{"id","username","email","role"}` |
+| `POST` | `/reimbursements` | `EMPLOYEE` | `{"amount","description"}` | `201` request |
+| `GET` | `/reimbursements` | `EMPLOYEE`, `MANAGER` | `?page=0&size=20` (size 1 to 100) | `200` page of requests |
 
-Validation errors return `400` with a field-to-message map. A duplicate username or
-email returns `409`.
+A request: `{"id","userId","username","amount","description","status","createdAt"}`.
+A page: `{"content":[...],"page","size","totalElements","totalPages"}`.
+
+Errors are Problem Details:
+
+| Status | When | Extra fields |
+|---|---|---|
+| `400` | invalid body or parameter | `errors`: field to message |
+| `401` | missing or wrong credentials | |
+| `403` | logged in, wrong role | |
+| `404` | something asked for doesn't exist | |
+| `409` | duplicate username or email | |
+| `500` | anything unexpected (message hidden) | `errorId`, matches the server log |
+
+```json
+{"title":"Validation failed","status":400,
+ "detail":"One or more fields are invalid.","errors":{"amount":"must be greater than 0"}}
+```
 
 ## Roadmap
 
 1. ~~Safety: secrets out of the repo, response DTOs, owner from principal, forced `PENDING`.~~
-2. API and data: `BigDecimal` for money, status enum, `createdAt`, indexes, paging,
-   fetch join for the N+1 query, a single `@RestControllerAdvice`.
+2. ~~API and data: `BigDecimal` for money, status enum, `createdAt`, indexes, paging,
+   fetch join for the N+1 query, a single `@RestControllerAdvice`, Flyway migrations,
+   repository tests.~~
 3. Reliability: manager decision endpoint with allowed status transitions,
    optimistic locking (`@Version`), `Idempotency-Key`, audit table, outbox events.
-4. Operability: Actuator health checks, profiles, Dockerfile, Flyway migrations,
-   repository tests.
+4. Operability: Actuator health checks, profiles, Dockerfile.
