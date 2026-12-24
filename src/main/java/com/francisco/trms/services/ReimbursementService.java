@@ -1,23 +1,29 @@
 package com.francisco.trms.services;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.francisco.trms.dtos.CreateReimbursementRequest;
-import com.francisco.trms.dtos.ReimbursementRequestDTO;
+import com.francisco.trms.dtos.PageResponse;
+import com.francisco.trms.dtos.ReimbursementResponse;
+import com.francisco.trms.exceptions.NotFoundException;
 import com.francisco.trms.models.ReimbursementRequest;
+import com.francisco.trms.models.ReimbursementStatus;
 import com.francisco.trms.models.Users;
 import com.francisco.trms.repositories.ReimbursementRepository;
 import com.francisco.trms.repositories.UserRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
-
-import java.util.List;
 
 @Service
 public class ReimbursementService {
     private static final Logger logger = LoggerFactory.getLogger(ReimbursementService.class);
 
-    /** Every new request starts here. Only a manager decision (phase 3) may change it. */
-    static final String INITIAL_STATUS = "PENDING";
+    /** Newest first; id breaks ties so paging is stable when two rows share a timestamp. */
+    static final Sort NEWEST_FIRST = Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"));
 
     private final ReimbursementRepository reimbursementRepository;
     private final UserRepository userRepository;
@@ -30,39 +36,32 @@ public class ReimbursementService {
     /**
      * @param username the logged-in user (from the security principal), never from the request body
      */
-    public ReimbursementRequestDTO createRequest(CreateReimbursementRequest input, String username) {
-        logger.info("Creating request for user: {}", username);
+    @Transactional
+    public ReimbursementResponse createRequest(CreateReimbursementRequest input, String username) {
         Users user = userRepository.findByUsername(username)
-                .orElseThrow(() -> {
-                    logger.error("User not found: {}", username);
-                    return new IllegalArgumentException("User not found");
-                });
+                .orElseThrow(() -> new NotFoundException("User not found"));
 
         ReimbursementRequest request = new ReimbursementRequest();
         request.setUser(user);
         request.setAmount(input.amount());
         request.setDescription(input.description());
-        request.setStatus(INITIAL_STATUS);
+        request.setStatus(ReimbursementStatus.PENDING); // every request starts here
 
-        ReimbursementRequest savedRequest = reimbursementRepository.save(request);
-        logger.debug("Request saved: {}", savedRequest.getId());
-        return toDto(savedRequest);
+        ReimbursementRequest saved = reimbursementRepository.save(request);
+        logger.info("Reimbursement request {} created by {}", saved.getId(), username);
+        return ReimbursementResponse.from(saved);
     }
 
-    public List<ReimbursementRequestDTO> getAllRequests() {
-        logger.info("Fetching all requests");
-        return reimbursementRepository.findAll().stream()
-                .map(ReimbursementService::toDto)
-                .toList();
-    }
-
-    private static ReimbursementRequestDTO toDto(ReimbursementRequest r) {
-        ReimbursementRequestDTO dto = new ReimbursementRequestDTO();
-        dto.setId(r.getId());
-        dto.setUserId(r.getUser().getId());
-        dto.setAmount(r.getAmount());
-        dto.setDescription(r.getDescription());
-        dto.setStatus(r.getStatus());
-        return dto;
+    /**
+     * Managers see every request; everyone else sees only their own. The rule lives here, in
+     * the query, so no client (or bug in a client) can see more than it should.
+     */
+    @Transactional(readOnly = true)
+    public PageResponse<ReimbursementResponse> listRequests(String username, boolean canSeeAll, int page, int size) {
+        PageRequest pageRequest = PageRequest.of(page, size, NEWEST_FIRST);
+        Page<ReimbursementRequest> result = canSeeAll
+                ? reimbursementRepository.findAll(pageRequest)
+                : reimbursementRepository.findByUserUsername(username, pageRequest);
+        return PageResponse.from(result, ReimbursementResponse::from);
     }
 }
